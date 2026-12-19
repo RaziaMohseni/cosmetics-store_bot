@@ -32,6 +32,16 @@ def telegram_webhook():
         request.get_data(as_text=True)
     )
 
-    bot.process_new_updates([update])
+    if update.message:
+        message = update.message
 
+        if (
+            message.chat.type == "private"
+            and message.text in ("/start", "/menu")
+        ):
+            bot.clear_step_handler_by_chat_id(
+                message.chat.id
+            )
+
+    bot.process_new_updates([update])
     return "OK", 200

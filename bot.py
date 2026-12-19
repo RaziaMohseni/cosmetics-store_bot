@@ -1725,6 +1725,10 @@ def start_delete_address(call):
         )
         return
 
+        bot.clear_step_handler_by_chat_id(
+        call.message.chat.id
+    )
+
     bot.answer_callback_query(call.id)
 
     addresses = get_customer_addresses(
