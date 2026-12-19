@@ -54,7 +54,13 @@ if not BOT_TOKEN or not DATABASE_URL:
 
 logging.basicConfig(level=logging.INFO)
 
-bot = telebot.TeleBot(BOT_TOKEN)
+from step_backend import PostgresHandlerBackend
+
+bot = telebot.TeleBot(
+    BOT_TOKEN,
+    threaded=False,
+    next_step_backend=PostgresHandlerBackend()
+)
 
 
 # ==============================
@@ -925,7 +931,7 @@ def account_login(message):
         )
 
         url = (
-            f"http://127.0.0.1:5000/"
+            f"{os.getenv('WEB_BASE_URL', 'http://127.0.0.1:5000').rstrip('/')}/"
             f"{page}?token={token}"
         )
 
