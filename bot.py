@@ -3007,10 +3007,16 @@ def payment_callback(call):
         f"💰 مبلغ پرداخت: {result['amount']:,.2f}\n"
         "📋 وضعیت: پرداخت‌شده\n"
         "💳 روش پرداخت: آزمایشی\n\n"
-        "🌸 از خرید شما سپاسگزاریم."
+              "🌸 از خرید شما سپاسگزاریم."
     )
-def run_bot():
 
+    show_main_menu(
+        call.message.chat.id,
+        call.from_user.id
+    )
+
+
+def run_bot():
     print("Cosmetics Store Bot started...")
 
     bot.infinity_polling()
