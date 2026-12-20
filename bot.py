@@ -11,8 +11,13 @@ from address import (
 )
 from tracking import get_customer_orders, get_order_details
 from payment import pay_order
-from payment import pay_order
 from orders import create_order
+from review import (
+    get_reviewable_products,
+    submit_review,
+    get_product_reviews,
+    get_product_rating
+)
 from cart import (
     get_or_create_cart,
     get_available_products,
@@ -162,13 +167,11 @@ def private_chat_required(message):
 def show_main_menu(chat_id, telegram_id):
 
     try:
-
         customer = get_customer_by_telegram(
             telegram_id
         )
 
     except Exception:
-
         logging.exception("Customer lookup failed")
 
         bot.send_message(
@@ -188,6 +191,10 @@ def show_main_menu(chat_id, telegram_id):
         markup.add(
             "👤 حساب کاربری",
             "🚪 خروج از حساب"
+        )
+
+        markup.add(
+            "⭐ ثبت نظر و امتیاز"
         )
 
         welcome = (
@@ -465,30 +472,158 @@ def handle_logout(call):
 
 def product_page(chat_id, index=0, message_id=None):
     rows = get_available_products()
+
     if not rows:
         text = "در حال حاضر محصول قابل خرید وجود ندارد."
         markup = None
+
     else:
         index = max(0, min(index, len(rows) - 1))
+
         product_id, name, seller_id, shop, price, stock, expiry = rows[index]
-        text = (f"🛍 {name}\n\n🏪 فروشنده: {shop}\n"
-                f"💰 قیمت: {price:,.2f}\n📦 موجودی: {stock}\n"
-                f"📅 تاریخ انقضا: {expiry}\n\nپیشنهاد {index + 1} از {len(rows)}")
+
+        rating_info = get_product_rating(product_id)
+
+        total_reviews = rating_info["total_reviews"]
+        average_rating = rating_info["average_rating"]
+
+        if total_reviews > 0:
+            rating_text = (
+                f"⭐ امتیاز محصول: {average_rating:.1f} از 5\n"
+                f"💬 تعداد نظرات: {total_reviews}"
+            )
+        else:
+            rating_text = "⭐ هنوز نظری ثبت نشده است."
+
+        text = (
+            f"🛍 {name}\n\n"
+            f"🏪 فروشنده: {shop}\n"
+            f"💰 قیمت: {price:,.2f}\n"
+            f"📦 موجودی: {stock}\n"
+            f"📅 تاریخ انقضا: {expiry}\n\n"
+            f"{rating_text}\n\n"
+            f"پیشنهاد {index + 1} از {len(rows)}"
+        )
+
         markup = types.InlineKeyboardMarkup()
-        markup.add(types.InlineKeyboardButton("🛒 افزودن به سبد خرید", callback_data=f"buy:{seller_id}:{product_id}"))
+
+        markup.add(
+            types.InlineKeyboardButton(
+                "🛒 افزودن به سبد خرید",
+                callback_data=f"buy:{seller_id}:{product_id}"
+            )
+        )
+
+        if total_reviews > 0:
+            markup.add(
+                types.InlineKeyboardButton(
+                    "💬 مشاهده نظرات",
+                    callback_data=f"product_reviews:{product_id}"
+                )
+            )
+
         nav = []
+
         if index > 0:
-            nav.append(types.InlineKeyboardButton("◀️ قبلی", callback_data=f"catalog:{index-1}"))
+            nav.append(
+                types.InlineKeyboardButton(
+                    "◀️ قبلی",
+                    callback_data=f"catalog:{index-1}"
+                )
+            )
+
         if index + 1 < len(rows):
-            nav.append(types.InlineKeyboardButton("بعدی ▶️", callback_data=f"catalog:{index+1}"))
+            nav.append(
+                types.InlineKeyboardButton(
+                    "بعدی ▶️",
+                    callback_data=f"catalog:{index+1}"
+                )
+            )
+
         if nav:
             markup.row(*nav)
+
     if message_id is None:
-        bot.send_message(chat_id, text, reply_markup=markup)
+        bot.send_message(
+            chat_id,
+            text,
+            reply_markup=markup
+        )
     else:
-        bot.edit_message_text(text, chat_id=chat_id, message_id=message_id, reply_markup=markup)
+        bot.edit_message_text(
+            text,
+            chat_id=chat_id,
+            message_id=message_id,
+            reply_markup=markup
+        )
 
 
+
+@bot.callback_query_handler(
+    func=lambda c: bool(c.data)
+    and c.data.startswith("product_reviews:")
+)
+def show_product_reviews(call):
+
+    if (
+        not call.message
+        or call.message.chat.type != "private"
+        or call.message.chat.id != call.from_user.id
+    ):
+        bot.answer_callback_query(
+            call.id,
+            "درخواست نامعتبر است."
+        )
+        return
+
+    bot.answer_callback_query(call.id)
+
+    try:
+        product_id = int(call.data.split(":")[1])
+
+        reviews = get_product_reviews(product_id)
+
+        if not reviews:
+            bot.send_message(
+                call.message.chat.id,
+                "هنوز نظری برای این محصول ثبت نشده است."
+            )
+            return
+
+        bot.send_message(
+            call.message.chat.id,
+            "💬 آخرین نظرات مشتریان:"
+        )
+
+        for review in reviews[:5]:
+
+            stars = "⭐" * int(review["rating"])
+
+            body = review["body"] or "بدون متن"
+
+            date = review["created_at"].strftime(
+                "%Y-%m-%d"
+            )
+
+            text = (
+                f"{stars}\n\n"
+                f"📝 نظر مشتری:\n{body[:3000]}\n\n"
+                f"📅 تاریخ: {date}"
+            )
+
+            bot.send_message(
+                call.message.chat.id,
+                text,
+                parse_mode=None
+            )
+
+    except Exception:
+        logging.exception("Product reviews failed")
+
+        bot.send_message(
+            call.message.chat.id,
+            "❌ خطا در دریافت نظرات محصول."
+        )
 @bot.message_handler(func=lambda m: m.text == "🛍 محصولات")
 def show_products(message):
     if not private_chat_required(message):
@@ -1089,7 +1224,324 @@ def handle_link_confirmation(call):
                 telegram_id
             )
 
+# ==============================
+# Customer Reviews
+# ==============================
 
+@bot.message_handler(
+    func=lambda m: m.text == "⭐ ثبت نظر و امتیاز"
+)
+def show_reviewable_products(message):
+
+    if not private_chat_required(message):
+        return
+
+    try:
+
+        customer = get_customer_by_telegram(
+            message.from_user.id
+        )
+
+        if not customer:
+            bot.send_message(
+                message.chat.id,
+                "لطفاً ابتدا وارد حساب کاربری خود شوید."
+            )
+            return
+
+        products = get_reviewable_products(
+            customer["customer_id"]
+        )
+
+        if not products:
+            bot.send_message(
+                message.chat.id,
+                "محصولی برای ثبت نظر وجود ندارد."
+            )
+            return
+
+        for product in products:
+
+            markup = types.InlineKeyboardMarkup()
+
+            markup.add(
+                types.InlineKeyboardButton(
+                    "⭐ ثبت نظر",
+                    callback_data=(
+                        f"review_select:{product['order_item_id']}"
+                    )
+                )
+            )
+
+            bot.send_message(
+                message.chat.id,
+                f"🛍 محصول: {product['product_name']}\n"
+                f"🏪 فروشنده: {product['seller_name']}\n"
+                f"📦 شماره سفارش: {product['order_id']}",
+                reply_markup=markup
+            )
+
+    except Exception:
+
+        logging.exception("Review products lookup failed")
+
+        bot.send_message(
+            message.chat.id,
+            "❌ خطا در دریافت محصولات."
+
+        )
+        # ==============================
+# Select Review Rating
+# ==============================
+
+@bot.callback_query_handler(
+    func=lambda call: bool(call.data)
+    and call.data.startswith("review_select:")
+)
+def select_review_rating(call):
+
+    if call.message.chat.type != "private":
+        bot.answer_callback_query(call.id)
+        return
+
+    try:
+
+        customer = get_customer_by_telegram(
+            call.from_user.id
+        )
+
+        if not customer:
+            bot.answer_callback_query(
+                call.id,
+                "ابتدا وارد حساب کاربری شوید.",
+                show_alert=True
+            )
+            return
+
+        order_item_id = int(
+            call.data.split(":")[1]
+        )
+
+        products = get_reviewable_products(
+            customer["customer_id"]
+        )
+
+        if not any(
+            p["order_item_id"] == order_item_id
+            for p in products
+        ):
+            bot.answer_callback_query(
+                call.id,
+                "امکان ثبت نظر وجود ندارد.",
+                show_alert=True
+            )
+            return
+
+        markup = types.InlineKeyboardMarkup(
+            row_width=1
+        )
+
+        for rating in range(1, 6):
+
+            markup.add(
+                types.InlineKeyboardButton(
+                    "⭐" * rating,
+                    callback_data=(
+                        f"review_rating:{order_item_id}:{rating}"
+                    )
+                )
+            )
+
+        bot.answer_callback_query(call.id)
+
+        bot.send_message(
+            call.message.chat.id,
+            "لطفاً امتیاز خود را انتخاب کنید:",
+            reply_markup=markup
+        )
+
+    except Exception:
+
+        logging.exception("Review selection failed")
+
+        bot.answer_callback_query(
+            call.id,
+            "خطا در انتخاب محصول.",
+            show_alert=True
+        )
+        # ==============================
+# Receive Review Rating
+# ==============================
+
+@bot.callback_query_handler(
+    func=lambda call: bool(call.data)
+    and call.data.startswith("review_rating:")
+)
+def receive_review_rating(call):
+
+    if call.message.chat.type != "private":
+        bot.answer_callback_query(call.id)
+        return
+
+    try:
+
+        customer = get_customer_by_telegram(
+            call.from_user.id
+        )
+
+        if not customer:
+            bot.answer_callback_query(
+                call.id,
+                "ابتدا وارد حساب کاربری شوید.",
+                show_alert=True
+            )
+            return
+
+        _, item_id, rating = call.data.split(":")
+
+        order_item_id = int(item_id)
+        rating = int(rating)
+
+        products = get_reviewable_products(
+            customer["customer_id"]
+        )
+
+        if not 1 <= rating <= 5 or not any(
+            p["order_item_id"] == order_item_id
+            for p in products
+        ):
+            bot.answer_callback_query(
+                call.id,
+                "امکان ثبت نظر وجود ندارد.",
+                show_alert=True
+            )
+            return
+
+        bot.answer_callback_query(call.id)
+
+        bot.clear_step_handler_by_chat_id(
+            call.message.chat.id
+        )
+
+        message = bot.send_message(
+            call.message.chat.id,
+            f"امتیاز شما: {'⭐' * rating}\n\n"
+            "لطفاً متن نظر خود را بنویسید.\n"
+            "برای ثبت بدون متن، /skip را ارسال کنید.\n"
+            "برای انصراف، /cancel را ارسال کنید."
+        )
+
+        bot.register_next_step_handler(
+            message,
+            save_customer_review,
+            customer["customer_id"],
+            order_item_id,
+            rating
+        )
+
+    except Exception:
+
+        logging.exception("Review rating failed")
+
+        bot.send_message(
+            call.message.chat.id,
+            "❌ خطا در دریافت امتیاز."
+        )
+        # ==============================
+# Save Customer Review
+# ==============================
+
+def save_customer_review(
+    message,
+    customer_id,
+    order_item_id,
+    rating
+):
+
+    if not private_chat_required(message):
+        return
+
+    try:
+
+        customer = get_customer_by_telegram(
+            message.from_user.id
+        )
+
+        if not customer or customer["customer_id"] != customer_id:
+            bot.send_message(
+                message.chat.id,
+                "لطفاً دوباره وارد حساب کاربری شوید."
+            )
+            return
+
+        if message.text == "/cancel":
+
+            bot.send_message(
+                message.chat.id,
+                "ثبت نظر لغو شد."
+            )
+
+            show_main_menu(
+                message.chat.id,
+                message.from_user.id
+            )
+            return
+
+        if message.text in ("/start", "/menu"):
+
+            show_main_menu(
+                message.chat.id,
+                message.from_user.id
+            )
+            return
+
+        if not message.text or len(message.text) > 1000:
+
+            msg = bot.send_message(
+                message.chat.id,
+                "لطفاً متنی حداکثر ۱۰۰۰ کاراکتری ارسال کنید."
+            )
+
+            bot.register_next_step_handler(
+                msg,
+                save_customer_review,
+                customer_id,
+                order_item_id,
+                rating
+            )
+            return
+
+        body = (
+            None
+            if message.text == "/skip"
+            else message.text
+        )
+
+        success, result = submit_review(
+            customer_id,
+            order_item_id,
+            rating,
+            body
+        )
+
+        bot.send_message(
+            message.chat.id,
+            ("✅ " if success else "❌ ") + result
+        )
+
+        show_main_menu(
+            message.chat.id,
+            message.from_user.id
+        )
+
+    except Exception:
+
+        logging.exception("Save review failed")
+
+        bot.send_message(
+            message.chat.id,
+            "❌ خطا در ثبت نظر."
+        )
 # ==============================
 # Unknown Messages
 # ==============================

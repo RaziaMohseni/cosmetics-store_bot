@@ -10,7 +10,8 @@ class PostgresHandlerBackend(HandlerBackend):
     ALLOWED_HANDLERS = {
         "search_result",
         "save_new_address",
-        "save_edited_address"
+        "save_edited_address",
+        "save_customer_review"
     }
 
     def register_handler(self, handler_group_id, handler):
