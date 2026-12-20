@@ -1,4 +1,3 @@
-
 # Cosmetics Store Telegram Bot
 
 [نسخه فارسی](README_FA.md)
@@ -42,16 +41,19 @@ The cloud deployment allows the bot to operate independently of the developer's 
 
 ### Product Catalog
 
-- Product browsing and searching
-- Product filtering by category, brand, and skin type
-- Multi-seller product offers
-- Product pricing and inventory information
-- Product expiration dates
-- Product catalog pagination
+- Browse distinct purchasable products rather than individual seller offers
+- Paginated catalog with up to 10 products per page and previous/next navigation
+- Selectable search results and filters by category, brand, and skin type
+- Product details including brand, category, skin type, description, ratings, and review count
+- Seller-specific offers sorted by ascending price
+- Compare seller prices, stock quantities, and expiration dates before purchasing
+- Select a seller and quantity directly from the product's offers
 
 ### Shopping and Orders
 
 - Shopping cart management
+- Separate cart entries for the same product purchased from different sellers
+- Seller-specific quantity and price calculations
 - Shopping cart quantity updates
 - Removal of shopping cart items
 - Order placement
@@ -237,7 +239,7 @@ cosmetics-store_bot/
 | account_link.py | Telegram account linking |
 | web_auth.py | Web authentication |
 | address.py | Customer address operations |
-| cart.py | Shopping cart operations |
+| cart.py | Product catalog queries, seller offers, and shopping cart operations |
 | orders.py | Order creation |
 | payment.py | Simulated payments |
 | tracking.py | Order tracking |
@@ -385,7 +387,28 @@ The SQL scripts and new review functionality were tested using a separate Postgr
 | Customer review retrieval | Passed |
 | Persian review text display in Telegram | Passed |
 
-The new review functionality has been validated in the local test environment. Production validation is pending.
+### Catalog and Multi-seller Shopping Tests
+
+| Test | Environment | Result |
+|---|---|---|
+| Distinct product catalog | Local and cloud | Passed |
+| Next and previous page navigation | Local | Passed |
+| Product details and seller display | Local and cloud | Passed |
+| Selectable product search results | Local | Passed |
+| Category, brand, and skin type filters | Local | Passed |
+| Three sellers sorted by price | Local | Passed |
+| Same product from two different sellers in cart | Local | Passed |
+| Multi-seller cart total (720,000) | Local | Passed |
+| Add product to cart and verify seller and total | Cloud | Passed |
+| Remove test cart item | Cloud | Passed |
+
+### Cloud Review and Deployment Validation
+
+A simulated paid order was marked delivered for testing. A customer submitted a five-star review, which was verified in PostgreSQL and displayed in Telegram. The reviewed order item was no longer offered for review, and the product rating and review count were updated correctly.
+
+Cloud address creation, viewing, and editing were also tested. The catalog update was published to GitHub and deployed successfully to Vercel (commit `6bb03d3`).
+
+These results describe the tested scenarios, not exhaustive automated test coverage. Multi-seller comparison and pagination navigation were verified locally; the cloud catalog and purchase-to-cart flow were verified separately.
 
 ## Security and Privacy
 
@@ -410,6 +433,10 @@ This project was developed for academic and educational purposes.
 - Live customer support is not available.
 - Cloud services are subject to free-tier usage limits.
 - Continuous production availability is not guaranteed.
+- The catalog is limited to products with at least one in-stock, unexpired offer.
+- Some demonstration records contain placeholder names or descriptions.
+- The checkout button remains visible when the cart is empty; empty-cart checkout behavior was not verified in the final catalog test.
+- Test orders and reviews may remain in the demonstration database.
 
 ## Author
 
