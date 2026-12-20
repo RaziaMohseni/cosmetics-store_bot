@@ -62,8 +62,8 @@ def get_available_products():
                 ORDER BY p.name, o.price;
             """)
 
-            return cur.fetchall() 
-        
+            return cur.fetchall()
+
 
 # ==============================
 # Add Product to Cart
@@ -309,3 +309,53 @@ def remove_cart_item(
                 return False, "محصول در سبد خرید یافت نشد."
 
     return True, "محصول با موفقیت از سبد خرید حذف شد."
+# ==============================
+# Get Product Catalog
+# ==============================
+
+def get_product_catalog():
+
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+
+            cur.execute("""
+                SELECT
+                    p.product_id,
+                    p.name
+                FROM public.product AS p
+                WHERE EXISTS (
+                    SELECT 1
+                    FROM public.offer AS o
+                    WHERE o.product_id = p.product_id
+                      AND o.stock > 0
+                      AND o.expiry_date >= CURRENT_DATE
+                )
+                ORDER BY p.name, p.product_id;
+            """)
+
+            return cur.fetchall()
+# ==============================
+# Get Product Details
+# ==============================
+
+def get_product_details(product_id):
+
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+
+            cur.execute("""
+                SELECT
+                    p.product_id,
+                    p.name,
+                    p.description,
+                    b.name AS brand_name,
+                    c.name AS category_name
+                FROM public.product AS p
+                JOIN public.brand AS b
+                    ON p.brand_id = b.brand_id
+                JOIN public.category AS c
+                    ON p.category_id = c.category_id
+                WHERE p.product_id = %s;
+            """, (product_id,))
+
+            return cur.fetchone()

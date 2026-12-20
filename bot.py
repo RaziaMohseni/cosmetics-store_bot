@@ -18,15 +18,21 @@ from review import (
     get_product_reviews,
     get_product_rating
 )
+
+
 from cart import (
     get_or_create_cart,
     get_available_products,
+    get_product_catalog,
+    get_product_details,
     add_to_cart,
     get_cart_items,
     get_cart_total,
     update_cart_quantity,
     remove_cart_item
 )
+
+
 from dotenv import load_dotenv
 from telebot import types
 
@@ -217,7 +223,7 @@ def show_main_menu(chat_id, telegram_id):
     markup.add(
         "🛍 محصولات",
         "📂 دسته‌بندی‌ها",
-        "🔍 جست‌وجوی محصول",
+        "🔍 جستجوی محصول",
         "🏷 برندها",
         "🧴 نوع پوست",
         "🛒 سبد خرید",
@@ -470,6 +476,391 @@ def handle_logout(call):
 # Products
 # ==============================
 
+# ==============================
+# Product Catalog List
+# ==============================
+
+def show_product_catalog(chat_id, page=0, message_id=None):
+
+    products = get_product_catalog()
+
+    if not products:
+        bot.send_message(
+            chat_id,
+            "در حال حاضر محصول قابل خرید وجود ندارد."
+        )
+        return
+
+    page_size = 10
+    total_pages = (len(products) + page_size - 1) // page_size
+
+    page = max(0, min(page, total_pages - 1))
+
+    start_index = page * page_size
+    end_index = start_index + page_size
+
+    markup = types.InlineKeyboardMarkup(row_width=1)
+
+    for product_id, name in products[start_index:end_index]:
+
+        markup.add(
+            types.InlineKeyboardButton(
+                name,
+                callback_data=f"product_detail:{product_id}"
+            )
+        )
+
+    nav = []
+
+    if page > 0:
+        nav.append(
+            types.InlineKeyboardButton(
+                "◀️ قبلی",
+                callback_data=f"product_list:{page - 1}"
+            )
+        )
+
+    if page + 1 < total_pages:
+        nav.append(
+            types.InlineKeyboardButton(
+                "بعدی ▶️",
+                callback_data=f"product_list:{page + 1}"
+            )
+        )
+
+    if nav:
+        markup.row(*nav)
+
+    text = (
+        "🛍 فهرست محصولات فروشگاه\n\n"
+        f"📦 تعداد محصولات: {len(products)}\n"
+        f"📄 صفحه {page + 1} از {total_pages}\n\n"
+        "لطفاً محصول موردنظر خود را انتخاب کنید."
+    )
+
+    if message_id is None:
+        bot.send_message(
+            chat_id,
+            text,
+            reply_markup=markup
+        )
+    else:
+        bot.edit_message_text(
+            text,
+            chat_id=chat_id,
+            message_id=message_id,
+            reply_markup=markup
+        )
+
+
+
+# ==============================
+# Show Product Details
+# ==============================
+
+@bot.callback_query_handler(
+    func=lambda c: bool(c.data)
+    and c.data.startswith("product_detail:")
+)
+def handle_product_detail(call):
+
+    if (
+        not call.message
+        or call.message.chat.type != "private"
+        or call.message.chat.id != call.from_user.id
+    ):
+        bot.answer_callback_query(
+            call.id,
+            "درخواست نامعتبر است."
+        )
+        return
+
+    try:
+        product_id = int(call.data.split(":")[1])
+
+        product = get_product_details(product_id)
+
+        if not product:
+            bot.answer_callback_query(
+                call.id,
+                "محصول یافت نشد.",
+                show_alert=True
+            )
+            return
+
+        _, name, description, brand, category = product
+
+        skin_types = fetch_data("""
+            SELECT st.name
+            FROM public.skin_type AS st
+            JOIN public.product_skin_type AS pst
+                ON st.skin_type_id = pst.skin_type_id
+            WHERE pst.product_id = %s
+            ORDER BY st.name;
+        """, (product_id,))
+
+        skin_text = (
+            "، ".join(row[0] for row in skin_types)
+            if skin_types
+            else "مشخص نشده"
+        )
+
+        rating = get_product_rating(product_id)
+
+        total_reviews = rating["total_reviews"]
+        average_rating = rating["average_rating"]
+
+        rating_text = (
+            f"{average_rating:.1f} از 5"
+            if total_reviews > 0
+            else "هنوز نظری ثبت نشده است."
+        )
+
+        text = (
+            f"🛍 {name}\n\n"
+            f"🏷 برند: {brand}\n"
+            f"📂 دسته‌بندی: {category}\n"
+            f"🧴 نوع پوست: {skin_text}\n\n"
+            f"📝 توضیحات:\n"
+            f"{(description or 'ثبت نشده')[:2000]}\n\n"
+            f"⭐ امتیاز: {rating_text}\n"
+            f"💬 تعداد نظرات: {total_reviews}"
+        )
+
+        markup = types.InlineKeyboardMarkup(
+            row_width=1
+        )
+
+        markup.add(
+            types.InlineKeyboardButton(
+                "🏪 مشاهده فروشندگان",
+                callback_data=f"product_sellers:{product_id}"
+            )
+        )
+
+        if total_reviews > 0:
+            markup.add(
+                types.InlineKeyboardButton(
+                    "💬 مشاهده نظرات",
+                    callback_data=f"product_reviews:{product_id}"
+                )
+            )
+
+        markup.add(
+            types.InlineKeyboardButton(
+                "🔙 بازگشت به فهرست محصولات",
+                callback_data="product_list:0"
+            )
+        )
+
+        bot.answer_callback_query(call.id)
+
+        bot.edit_message_text(
+            text,
+            chat_id=call.message.chat.id,
+            message_id=call.message.message_id,
+            reply_markup=markup
+        )
+
+    except Exception:
+        logging.exception("Product details failed")
+
+        bot.send_message(
+            call.message.chat.id,
+            "❌ خطا در دریافت مشخصات محصول."
+        )
+
+
+# ==============================
+# Product Sellers
+# ==============================
+
+@bot.callback_query_handler(
+    func=lambda c: bool(c.data)
+    and c.data.startswith("product_sellers:")
+)
+def handle_product_sellers(call):
+
+    if (
+        not call.message
+        or call.message.chat.type != "private"
+        or call.message.chat.id != call.from_user.id
+    ):
+        bot.answer_callback_query(
+            call.id,
+            "درخواست نامعتبر است."
+        )
+        return
+
+    try:
+        product_id = int(call.data.split(":")[1])
+
+        offers = [
+            row for row in get_available_products()
+            if row[0] == product_id
+        ]
+
+        if not offers:
+            bot.answer_callback_query(
+                call.id,
+                "این محصول در حال حاضر موجود نیست.",
+                show_alert=True
+            )
+            return
+
+        offers.sort(key=lambda row: row[4])
+
+        bot.answer_callback_query(call.id)
+
+        bot.send_message(
+            call.message.chat.id,
+            f"🏪 فروشندگان {offers[0][1]}\n\n"
+            f"تعداد فروشندگان: {len(offers)}\n"
+            "مرتب‌شده از کمترین به بیشترین قیمت."
+        )
+
+        for offer in offers:
+
+            pid, name, seller_id, shop, price, stock, expiry = offer
+
+            markup = types.InlineKeyboardMarkup()
+
+            markup.add(
+                types.InlineKeyboardButton(
+                    "🛒 خرید از این فروشنده",
+                    callback_data=f"buy:{seller_id}:{pid}"
+                )
+            )
+
+            text = (
+                f"🏪 فروشنده: {shop}\n"
+                f"💰 قیمت: {price:,.2f}\n"
+                f"📦 موجودی: {stock}\n"
+                f"📅 تاریخ انقضا: {expiry}"
+            )
+
+            bot.send_message(
+                call.message.chat.id,
+                text,
+                reply_markup=markup
+            )
+
+    except Exception:
+        logging.exception("Product sellers failed")
+
+        bot.send_message(
+            call.message.chat.id,
+            "❌ خطا در دریافت فروشندگان."
+        )
+
+
+
+
+# ==============================
+# Product Filters
+# ==============================
+
+@bot.callback_query_handler(
+    func=lambda c: bool(c.data)
+    and c.data.startswith((
+        "filter_category:",
+        "filter_brand:",
+        "filter_skin:"
+    ))
+)
+def handle_product_filter(call):
+
+    if (
+        not call.message
+        or call.message.chat.type != "private"
+        or call.message.chat.id != call.from_user.id
+    ):
+        bot.answer_callback_query(
+            call.id,
+            "درخواست نامعتبر است."
+        )
+        return
+
+    try:
+
+        filter_type, filter_id = call.data.split(":")
+        filter_id = int(filter_id)
+
+        conditions = {
+            "filter_category": "p.category_id = %s",
+            "filter_brand": "p.brand_id = %s",
+            "filter_skin": """
+                EXISTS (
+                    SELECT 1
+                    FROM public.product_skin_type AS pst
+                    WHERE pst.product_id = p.product_id
+                    AND pst.skin_type_id = %s
+                )
+            """
+        }
+
+        condition = conditions[filter_type]
+
+        products = fetch_data(f"""
+            SELECT p.product_id, p.name
+            FROM public.product AS p
+            WHERE {condition}
+            AND EXISTS (
+                SELECT 1
+                FROM public.offer AS o
+                WHERE o.product_id = p.product_id
+                AND o.stock > 0
+                AND o.expiry_date >= CURRENT_DATE
+            )
+            ORDER BY p.name, p.product_id;
+        """, (filter_id,))
+
+        bot.answer_callback_query(call.id)
+
+        if not products:
+            bot.send_message(
+                call.message.chat.id,
+                "محصول قابل خریدی برای این گزینه یافت نشد."
+            )
+            return
+
+        bot.send_message(
+            call.message.chat.id,
+            f"📦 تعداد محصولات: {len(products)}"
+        )
+
+        for offset in range(0, len(products), 10):
+
+            markup = types.InlineKeyboardMarkup(
+                row_width=1
+            )
+
+            for product_id, name in products[offset:offset + 10]:
+
+                markup.add(
+                    types.InlineKeyboardButton(
+                        name,
+                        callback_data=f"product_detail:{product_id}"
+                    )
+                )
+
+            bot.send_message(
+                call.message.chat.id,
+                "محصول موردنظر را انتخاب کنید:",
+                reply_markup=markup
+            )
+
+    except Exception:
+
+        logging.exception("Product filter failed")
+
+        bot.send_message(
+            call.message.chat.id,
+            "❌ خطا در فیلتر محصولات."
+        )
+
+
+
 def product_page(chat_id, index=0, message_id=None):
     rows = get_available_products()
 
@@ -624,15 +1015,69 @@ def show_product_reviews(call):
             call.message.chat.id,
             "❌ خطا در دریافت نظرات محصول."
         )
+
+# ==============================
+# Products Menu Handler
+# ==============================
+
 @bot.message_handler(func=lambda m: m.text == "🛍 محصولات")
 def show_products(message):
+
     if not private_chat_required(message):
         return
+
     try:
-        product_page(message.chat.id)
+        show_product_catalog(message.chat.id)
+
     except Exception:
         logging.exception("Catalog failed")
-        bot.send_message(message.chat.id, "❌ خطا در دریافت محصولات.")
+
+        bot.send_message(
+            message.chat.id,
+            "❌ خطا در دریافت محصولات."
+        )
+
+
+# ==============================
+# Product Catalog Navigation
+# ==============================
+
+@bot.callback_query_handler(
+    func=lambda c: bool(c.data)
+    and c.data.startswith("product_list:")
+)
+def handle_product_list(call):
+
+    if (
+        not call.message
+        or call.message.chat.type != "private"
+        or call.message.chat.id != call.from_user.id
+    ):
+        bot.answer_callback_query(
+            call.id,
+            "درخواست نامعتبر است."
+        )
+        return
+
+    try:
+        page = int(call.data.split(":")[1])
+
+        bot.answer_callback_query(call.id)
+
+        show_product_catalog(
+            call.message.chat.id,
+            page,
+            call.message.message_id
+        )
+
+    except Exception:
+        logging.exception("Product navigation failed")
+
+        bot.send_message(
+            call.message.chat.id,
+            "❌ خطا در نمایش فهرست محصولات."
+        )
+
 
 
 @bot.callback_query_handler(func=lambda c: bool(c.data) and c.data.startswith(("catalog:", "buy:", "qty:")))
@@ -688,15 +1133,50 @@ def handle_catalog(call):
 )
 def show_categories(message):
 
-    show_list(
-        message,
-        "📂 دسته‌بندی محصولات:",
-        """
-        SELECT name
-        FROM public.category
-        ORDER BY name;
-        """
-    )
+    if not private_chat_required(message):
+        return
+
+    try:
+        categories = fetch_data("""
+            SELECT category_id, name
+            FROM public.category
+            ORDER BY name;
+        """)
+
+        if not categories:
+            bot.send_message(
+                message.chat.id,
+                "دسته‌بندی یافت نشد."
+            )
+            return
+
+        markup = types.InlineKeyboardMarkup(
+            row_width=2
+        )
+
+        for category_id, name in categories:
+
+            markup.add(
+                types.InlineKeyboardButton(
+                    name,
+                    callback_data=f"filter_category:{category_id}"
+                )
+            )
+
+        bot.send_message(
+            message.chat.id,
+            "📂 دسته‌بندی موردنظر را انتخاب کنید:",
+            reply_markup=markup
+        )
+
+    except Exception:
+        logging.exception("Categories failed")
+
+        bot.send_message(
+            message.chat.id,
+            "❌ خطا در دریافت دسته‌بندی‌ها."
+        )
+
 
 
 # ==============================
@@ -708,35 +1188,106 @@ def show_categories(message):
 )
 def show_brands(message):
 
-    show_list(
-        message,
-        "🏷 برندهای فروشگاه:",
-        """
-        SELECT name
-        FROM public.brand
-        ORDER BY name;
-        """
-    )
+    if not private_chat_required(message):
+        return
+
+    try:
+        brands = fetch_data("""
+            SELECT brand_id, name
+            FROM public.brand
+            ORDER BY name;
+        """)
+
+        if not brands:
+            bot.send_message(
+                message.chat.id,
+                "برندی یافت نشد."
+            )
+            return
+
+        markup = types.InlineKeyboardMarkup(
+            row_width=2
+        )
+
+        for brand_id, name in brands:
+
+            markup.add(
+                types.InlineKeyboardButton(
+                    name,
+                    callback_data=f"filter_brand:{brand_id}"
+                )
+            )
+
+        bot.send_message(
+            message.chat.id,
+            "🏷 برند موردنظر را انتخاب کنید:",
+            reply_markup=markup
+        )
+
+    except Exception:
+        logging.exception("Brands failed")
+
+        bot.send_message(
+            message.chat.id,
+            "❌ خطا در دریافت برندها."
+        )
+
 
 
 # ==============================
 # Skin Types
 # ==============================
 
+
 @bot.message_handler(
     func=lambda m: m.text == "🧴 نوع پوست"
 )
 def show_skin_types(message):
 
-    show_list(
-        message,
-        "🧴 انواع پوست:",
-        """
-        SELECT name
-        FROM public.skin_type
-        ORDER BY name;
-        """
-    )
+    if not private_chat_required(message):
+        return
+
+    try:
+        skin_types = fetch_data("""
+            SELECT skin_type_id, name
+            FROM public.skin_type
+            ORDER BY name;
+        """)
+
+        if not skin_types:
+            bot.send_message(
+                message.chat.id,
+                "نوع پوستی یافت نشد."
+            )
+            return
+
+        markup = types.InlineKeyboardMarkup(
+            row_width=2
+        )
+
+        for skin_type_id, name in skin_types:
+
+            markup.add(
+                types.InlineKeyboardButton(
+                    name,
+                    callback_data=f"filter_skin:{skin_type_id}"
+                )
+            )
+
+        bot.send_message(
+            message.chat.id,
+            "🧴 نوع پوست خود را انتخاب کنید:",
+            reply_markup=markup
+        )
+
+    except Exception:
+        logging.exception("Skin types failed")
+
+        bot.send_message(
+            message.chat.id,
+            "❌ خطا در دریافت انواع پوست."
+        )
+
 
 
 # ==============================
@@ -744,7 +1295,7 @@ def show_skin_types(message):
 # ==============================
 
 @bot.message_handler(
-    func=lambda m: m.text == "🔍 جست‌وجوی محصول"
+    func=lambda m: m.text == "🔍 جستجوی محصول"
 )
 def search_product(message):
 
@@ -755,7 +1306,7 @@ def search_product(message):
         resize_keyboard=True
     )
 
-    markup.add("❌ لغو جست‌وجو")
+    markup.add("❌ لغو جستجو")
 
     msg = bot.send_message(
         message.chat.id,
@@ -769,45 +1320,90 @@ def search_product(message):
     )
 
 
+
 def search_result(message):
 
+    if not private_chat_required(message):
+        return
+
     if not message.text:
-
         start(message)
-
         return
 
     if message.text in [
         "❌ لغو جست‌وجو",
         "/start",
-        "/menu"
+        "/menu",
+        "/cancel"
     ]:
-
         start(message)
-
         return
 
     keyword = message.text.strip()
 
     if not keyword:
+        start(message)
+        return
+
+    try:
+
+        products = get_product_catalog()
+
+        results = [
+            (product_id, name)
+            for product_id, name in products
+            if keyword.casefold() in name.casefold()
+        ]
+
+        if not results:
+
+            bot.send_message(
+                message.chat.id,
+                "🔍 محصولی با این نام یافت نشد."
+            )
+
+            start(message)
+            return
+
+        bot.send_message(
+            message.chat.id,
+            f"🔍 تعداد نتایج جستجو: {len(results)}"
+        )
+
+        for offset in range(0, len(results), 10):
+
+            markup = types.InlineKeyboardMarkup(
+                row_width=1
+            )
+
+            for product_id, name in results[offset:offset + 10]:
+
+                markup.add(
+                    types.InlineKeyboardButton(
+                        name,
+                        callback_data=f"product_detail:{product_id}"
+                    )
+                )
+
+            bot.send_message(
+                message.chat.id,
+                "محصول موردنظر را انتخاب کنید:",
+                reply_markup=markup
+            )
 
         start(message)
 
-        return
+    except Exception:
 
-    show_list(
-        message,
-        "🔍 نتایج جست‌وجو:",
-        """
-        SELECT name
-        FROM public.product
-        WHERE name ILIKE %s
-        ORDER BY name;
-        """,
-        (f"%{keyword}%",)
-    )
+        logging.exception("Product search failed")
 
-    start(message)
+        bot.send_message(
+            message.chat.id,
+            "❌ خطا در جست‌وجوی محصولات."
+        )
+
+        start(message)
+
 
 
 # ==============================
@@ -883,9 +1479,9 @@ def handle_cart_action(call):
     chat_id = call.message.chat.id
     try:
         if call.data == "cart_continue":
-            bot.answer_callback_query(call.id)
-            product_page(chat_id)
-            return
+           bot.answer_callback_query(call.id)
+           show_product_catalog(chat_id)
+           return
         customer = get_customer_by_telegram(call.from_user.id)
         _, cid, sid, pid, old_qty, action = call.data.split(":")
         cid, sid, pid, old_qty = map(int, (cid, sid, pid, old_qty))
@@ -1879,7 +2475,7 @@ def save_new_address(message, expected_customer_id):
         "/start",
         "🛍 محصولات",
         "📂 دسته‌بندی‌ها",
-        "🔍 جست‌وجوی محصول",
+        "🔍 جستجوی محصول",
         "🏷 برندها",
         "🧴 نوع پوست",
         "🛒 سبد خرید",
