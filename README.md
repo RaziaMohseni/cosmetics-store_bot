@@ -451,3 +451,6 @@ GitHub: https://github.com/RaziaMohseni
 ---
 
 Academic Database Systems Project | 2026
+## 🎥 Bot Demonstration Video
+
+[Watch the Telegram Bot Demo](./bot_demo.mp4)
